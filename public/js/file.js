@@ -44,7 +44,7 @@ pimcore.bundle.fileexplorer.file = Class.create({
                 });
             }
 
-            let editorId = 'editor_' + this.path;
+            let editorId = Ext.id(null, 'fileexplorer_editor_');
             var editorContainer = new Ext.Component({
                 html: '<div id="' + editorId + '" style="height:100%;width:100%"></div>',
                 listeners: {
@@ -86,7 +86,7 @@ pimcore.bundle.fileexplorer.file = Class.create({
                     bbar: toolbarItems,
                     tbar: [{
                         xtype: "tbtext",
-                        text: response.path
+                        text: Ext.util.Format.htmlEncode(response.path)
                     }],
                     bodyStyle: "position:relative;"
                 });
@@ -101,7 +101,7 @@ pimcore.bundle.fileexplorer.file = Class.create({
 
             }
             this.editor.removeAll();
-            this.editor.setTitle(response.filename);
+            this.editor.setTitle(Ext.util.Format.htmlEncode(response.filename));
             this.editor.add(editorContainer);
 
             if (isNew) {

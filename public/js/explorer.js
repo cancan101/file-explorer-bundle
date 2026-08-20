@@ -217,7 +217,7 @@ pimcore.bundle.fileexplorer.explorer = Class.create({
             }.bind(this, node),
             this,
             false,
-            node.data.text);
+            Ext.util.Format.htmlDecode(node.data.text));
     },
 
     deleteFile: function (node) {
