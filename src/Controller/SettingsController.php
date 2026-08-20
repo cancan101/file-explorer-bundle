@@ -12,6 +12,7 @@
 
 namespace Pimcore\Bundle\FileExplorerBundle\Controller;
 
+use Pimcore\Bundle\FileExplorerBundle\Service\FileExplorerService;
 use Pimcore\Controller\Traits\JsonHelperTrait;
 use Pimcore\Controller\UserAwareController;
 use Symfony\Component\Filesystem\Filesystem;
@@ -27,6 +28,10 @@ class SettingsController extends UserAwareController
 {
     use JsonHelperTrait;
 
+    public function __construct(private readonly FileExplorerService $fileExplorerService)
+    {
+    }
+
     /**
      * @param Request $request
      *
@@ -36,10 +41,14 @@ class SettingsController extends UserAwareController
     public function treeAction(Request $request): JsonResponse
     {
         $this->checkPermission('fileexplorer');
-        $referencePath = $this->getFileExplorerPath($request, 'node');
+        $referencePath = $this->getFileExplorerPath($request, 'node', true);
 
-        $items = scandir($referencePath);
+        $items = (is_dir($referencePath) && is_readable($referencePath)) ? scandir($referencePath) : false;
         $contents = [];
+
+        if ($items === false) {
+            return $this->jsonResponse($contents);
+        }
 
         foreach ($items as $item) {
             if ($item == '.' || $item == '..') {
@@ -47,12 +56,15 @@ class SettingsController extends UserAwareController
             }
 
             $file = $referencePath . '/' . $item;
-            $file = str_replace('//', '/', $file);
+
+            if (!$this->fileExplorerService->isPathAllowed($file)) {
+                continue;
+            }
 
             if (is_dir($file) || is_file($file)) {
                 $itemConfig = [
-                    'id' => '/fileexplorer' . str_replace(PIMCORE_PROJECT_ROOT, '', $file),
-                    'text' => $item,
+                    'id' => $this->fileExplorerService->toExplorerId($file),
+                    'text' => htmlspecialchars($item, ENT_QUOTES),
                     'leaf' => true,
                     'writeable' => is_writable($file),
                 ];
@@ -102,7 +114,7 @@ class SettingsController extends UserAwareController
             'content' => $content,
             'writeable' => $writeable,
             'filename' => basename($file),
-            'path' => preg_replace('@^' . preg_quote(PIMCORE_PROJECT_ROOT, '@') . '@', '', $file),
+            'path' => $this->fileExplorerService->getRelativePath($file),
         ]);
     }
 
@@ -118,10 +130,11 @@ class SettingsController extends UserAwareController
 
         $success = false;
 
-        if ($request->get('content') && $request->get('path')) {
+        $content = $request->get('content');
+        if (is_string($content) && $request->get('path')) {
             $file = $this->getFileExplorerPath($request, 'path');
             if (is_file($file) && is_writable($file)) {
-                $filesystem->dumpFile($file, $request->get('content'));
+                $filesystem->dumpFile($file, $content);
 
                 $success = true;
             }
@@ -146,20 +159,11 @@ class SettingsController extends UserAwareController
 
         $success = false;
 
-        if ($request->get('filename') && $request->get('path')) {
-            $path = $this->getFileExplorerPath($request, 'path');
-            $file = $path . '/' . $request->get('filename');
+        $file = $this->getValidNewPath($request);
+        if ($file !== null && is_writable(dirname($file))) {
+            $filesystem->dumpFile($file, '');
 
-            $file = resolvePath($file);
-            if (strpos($file, PIMCORE_PROJECT_ROOT) !== 0) {
-                throw new \Exception('not allowed');
-            }
-
-            if (is_writable(dirname($file))) {
-                $filesystem->dumpFile($file, '');
-
-                $success = true;
-            }
+            $success = true;
         }
 
         return $this->jsonResponse([
@@ -181,20 +185,11 @@ class SettingsController extends UserAwareController
 
         $success = false;
 
-        if ($request->get('filename') && $request->get('path')) {
-            $path = $this->getFileExplorerPath($request, 'path');
-            $file = $path . '/' . $request->get('filename');
+        $file = $this->getValidNewPath($request);
+        if ($file !== null && is_writable(dirname($file))) {
+            $filesystem->mkdir($file);
 
-            $file = resolvePath($file);
-            if (strpos($file, PIMCORE_PROJECT_ROOT) !== 0) {
-                throw new \Exception('not allowed');
-            }
-
-            if (is_writable(dirname($file))) {
-                $filesystem->mkdir($file);
-
-                $success = true;
-            }
+            $success = true;
         }
 
         return $this->jsonResponse([
@@ -215,7 +210,7 @@ class SettingsController extends UserAwareController
 
         if ($request->get('path')) {
             $file = $this->getFileExplorerPath($request, 'path');
-            if (is_writable($file)) {
+            if (is_file($file) && is_writable($file)) {
                 unlink($file);
                 $success = true;
             }
@@ -241,7 +236,9 @@ class SettingsController extends UserAwareController
             $file = $this->getFileExplorerPath($request, 'path');
             $newFile = $this->getFileExplorerPath($request, 'newPath');
 
-            $success = rename($file, $newFile);
+            if (file_exists($file) && !file_exists($newFile) && is_dir(dirname($newFile))) {
+                $success = rename($file, $newFile);
+            }
         }
 
         return $this->jsonResponse([
@@ -250,19 +247,37 @@ class SettingsController extends UserAwareController
     }
 
     /**
-     * @throws \Exception
+     * Resolves the target path for newly created files/folders from the "path" and
+     * "filename" request parameters, or returns null if the parameters are missing
+     * or the filename is not a plain file name.
+     *
+     * @throws \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException
+     */
+    private function getValidNewPath(Request $request): ?string
+    {
+        $filename = $request->get('filename');
+        if (!is_string($filename) || $filename === '' || !$request->get('path')) {
+            return null;
+        }
+
+        if ($filename !== basename($filename) || $filename === '.' || $filename === '..') {
+            return null;
+        }
+
+        $path = $this->getFileExplorerPath($request, 'path', true);
+
+        return $this->fileExplorerService->resolveAbsolutePath($path . '/' . $filename);
+    }
+
+    /**
+     * @throws \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException
      *
      * @psalm-taint-specialize
      */
-    private function getFileExplorerPath(Request $request, string $paramName = 'node'): string
+    private function getFileExplorerPath(Request $request, string $paramName = 'node', bool $allowRoot = false): string
     {
-        $path = preg_replace("/^\/fileexplorer/", '', $request->get($paramName));
-        $path = resolvePath(PIMCORE_PROJECT_ROOT . $path);
+        $requestPath = $request->get($paramName, '');
 
-        if (strpos($path, PIMCORE_PROJECT_ROOT) !== 0) {
-            throw new \Exception('operation permitted, permission denied');
-        }
-
-        return $path;
+        return $this->fileExplorerService->resolveExplorerPath(is_scalar($requestPath) ? (string) $requestPath : '', $allowRoot);
     }
 }

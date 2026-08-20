@@ -12,6 +12,7 @@
 
 namespace Pimcore\Bundle\FileExplorerBundle\DependencyInjection;
 
+use Pimcore\Bundle\FileExplorerBundle\Service\FileExplorerService;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\Extension;
@@ -21,11 +22,19 @@ class PimcoreFileExplorerExtension extends Extension
 {
     public function load(array $configs, ContainerBuilder $container): void
     {
+        $configuration = new Configuration();
+        $config = $this->processConfiguration($configuration, $configs);
+
         $loader = new YamlFileLoader(
             $container,
             new FileLocator(__DIR__ . '/../../config')
         );
 
         $loader->load('services.yaml');
+
+        $definition = $container->getDefinition(FileExplorerService::class);
+        $definition->setArgument('$rootDirectory', $config['root_directory']);
+        $definition->setArgument('$allowedDirectories', $config['allowed_directories']);
+        $definition->setArgument('$followSymlinks', $config['follow_symlinks']);
     }
 }

@@ -10,6 +10,10 @@ services:
         public: true
         tags: [ 'controller.service_arguments' ]
 
+    # constructor arguments are set from the processed bundle configuration
+    # in PimcoreFileExplorerExtension::load()
+    Pimcore\Bundle\FileExplorerBundle\Service\FileExplorerService: ~
+
     Pimcore\Bundle\FileExplorerBundle\Installer:
         public: true
         arguments:
